@@ -1,0 +1,97 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: users
+    // Document ID: {uid}
+    // Fields:
+    //   - uid: string (required)
+    //   - email: string (required)
+    //   - displayName: string (optional)
+    //   - photoURL: string (optional)
+    //   - createdAt: string (required)
+    //
+    // Collection: creations
+    // Document ID: {creationId}
+    // Fields:
+    //   - id: string (required)
+    //   - uid: string (required)
+    //   - type: string (required, enum: ['creative', 'style'])
+    //   - input: string (required)
+    //   - enhanced: string (optional)
+    //   - output: string (required)
+    //   - timestamp: int (required)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isDocOwner() {
+      return isAuthenticated() && request.auth.uid == resource.data.uid;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() &&
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+          (request.auth.token.email == "srujanyerram526@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'email', 'createdAt']) &&
+             data.uid is string &&
+             data.email is string &&
+             data.email.size() < 200;
+    }
+
+    function isValidCreation(data) {
+      return data.keys().hasAll(['id', 'uid', 'type', 'input', 'output', 'timestamp']) &&
+             data.id is string &&
+             data.uid == request.auth.uid &&
+             data.type in ['creative', 'style'] &&
+             data.input is string &&
+             data.output is string &&
+             data.timestamp is int;
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId) && isValidUser(request.resource.data);
+      allow update: if isOwner(userId) && isValidUser(request.resource.data) && 
+                      request.resource.data.uid == resource.data.uid;
+    }
+
+    match /creations/{creationId} {
+      // Users can only read their own creations
+      allow read: if isAuthenticated() && (resource.data.uid == request.auth.uid || isAdmin());
+      
+      // Users can only create their own creations
+      allow create: if isAuthenticated() && 
+                      request.resource.data.uid == request.auth.uid && 
+                      isValidCreation(request.resource.data);
+      
+      // Creations are immutable
+      allow update: if false;
+      
+      // Users can delete their own creations
+      allow delete: if isDocOwner() || isAdmin();
+    }
+  }
+}
